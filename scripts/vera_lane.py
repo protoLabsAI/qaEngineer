@@ -46,6 +46,7 @@ import argparse
 import json
 import os
 import sys
+import urllib.error
 import urllib.request
 
 from vera_api import operator_api_get, operator_api_post
@@ -75,8 +76,22 @@ class HttpApi:
             method="GET" if body is None else "POST",
             headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"},
         )
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-            return json.loads(resp.read())
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+                return json.loads(resp.read())
+        except urllib.error.HTTPError as exc:
+            # Auth is the caller's problem (exit 2, like an unreachable host). Any other
+            # status that carries a JSON body is the API's ANSWER — a refused POST or a failed
+            # probe — so hand it back to be judged (exit 1), as `curl -s` does on the exec path.
+            if exc.code in (401, 403):
+                raise
+            try:
+                body = json.loads(exc.read() or b"null")
+            except ValueError:
+                raise exc from None
+            if not isinstance(body, dict):
+                raise
+            return {"ok": False, "error": f"HTTP {exc.code}", **body}
 
     def get(self, path: str) -> dict:
         return self._call(path, None, 25)
@@ -147,14 +162,15 @@ def summary(cfg: dict) -> dict:
     }
 
 
-def run(args) -> tuple[int, str | None, dict, str]:
-    """(exit code, live lane or None when unreachable, live config, one-line report)."""
-    if args.url:
+def run(args, api=None) -> tuple[int, str | None, dict, str]:
+    """(exit code, live lane or None when unreachable, live config, one-line report).
+    ``api`` is injectable (tests); otherwise ``--url`` picks HTTP and its absence docker exec."""
+    if api is None and args.url:
         token = os.environ.get("VERA_TOKEN") or os.environ.get("A2A_AUTH_TOKEN") or ""
         if not token:
             return 2, None, {}, "UNREACHABLE: --url needs the operator bearer in VERA_TOKEN (or A2A_AUTH_TOKEN)"
         api = HttpApi(args.url, token)
-    else:
+    elif api is None:
         api = ExecApi(args.container)
 
     try:

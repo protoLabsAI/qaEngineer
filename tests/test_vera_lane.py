@@ -8,13 +8,19 @@ lane, or fails a flip that actually landed.
 from __future__ import annotations
 
 import copy
+import io
+import json
 import sys
 import unittest
+import urllib.error
+from argparse import Namespace
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
-from vera_lane import LANES, lane_of  # noqa: E402
+import vera_lane  # noqa: E402
+from vera_lane import LANES, HttpApi, lane_of, run  # noqa: E402
 
 
 def live(lane: str) -> dict:
@@ -51,6 +57,113 @@ class LaneOf(unittest.TestCase):
         cfg = live("local")
         del cfg["pr_reviewer"]["model"]
         self.assertEqual(lane_of(cfg), "local")
+
+
+
+class FakeApi:
+    """The operator API as `run` sees it: a live config that a config POST deep-merges into."""
+
+    def __init__(self, lane: str, *, post_ok: bool = True, apply: bool = True, probe_ok: bool = True):
+        self.cfg, self.post_ok, self.apply, self.probe_ok = live(lane), post_ok, apply, probe_ok
+        self.posts: list[tuple[str, dict]] = []
+
+    def get(self, path):
+        return {"config": copy.deepcopy(self.cfg)}
+
+    def post(self, path, body, timeout_s):
+        self.posts.append((path, body))
+        if path == "/api/config/test-model":
+            return {"ok": self.probe_ok, "error": "" if self.probe_ok else "429 rate limited"}
+        if not self.post_ok:
+            return {"ok": False, "error": "HTTP 422", "detail": "bad body"}
+        if self.apply:
+            for section, keys in body["config"].items():
+                self.cfg.setdefault(section, {}).update(keys)
+        return {"ok": True}
+
+
+def args(lane: str) -> Namespace:
+    return Namespace(lane=lane, url=None, container="vera")
+
+
+class Run(unittest.TestCase):
+    def test_status_reads_without_writing(self):
+        api = FakeApi("local")
+        self.assertEqual(run(args("status"), api)[:2], (0, "local"))
+        self.assertEqual(api.posts, [])
+
+    def test_flip_posts_the_whole_lane_then_probes(self):
+        api = FakeApi("local")
+        code, lane, _, _ = run(args("cloud"), api)
+        self.assertEqual((code, lane), (0, "cloud"))
+        self.assertEqual(api.posts[0], ("/api/config", {"config": LANES["cloud"]}))
+        self.assertEqual(api.posts[-1][0], "/api/config/test-model")
+
+    def test_already_on_lane_only_probes(self):
+        api = FakeApi("cloud")
+        self.assertEqual(run(args("cloud"), api)[0], 0)
+        self.assertEqual([p for p, _ in api.posts], ["/api/config/test-model"])
+
+    def test_refused_post_is_failed_not_unreachable(self):
+        code, _, _, line = run(args("cloud"), FakeApi("local", post_ok=False))
+        self.assertEqual(code, 1)
+        self.assertIn("refused", line)
+
+    def test_post_that_did_not_land_is_failed(self):
+        code, lane, _, _ = run(args("cloud"), FakeApi("local", apply=False))
+        self.assertEqual((code, lane), (1, "local"))
+
+    def test_failed_probe_is_failed(self):
+        code, _, _, line = run(args("cloud"), FakeApi("local", probe_ok=False))
+        self.assertEqual(code, 1)
+        self.assertIn("429", line)
+
+    def test_transport_error_is_unreachable(self):
+        api = FakeApi("local")
+        api.get = mock.Mock(side_effect=OSError("connection refused"))
+        self.assertEqual(run(args("status"), api)[:2], (2, None))
+
+    def test_url_without_token_is_unreachable(self):
+        with mock.patch.dict("os.environ", {}, clear=True):
+            code, _, _, line = run(Namespace(lane="status", url="http://x", container="vera"))
+        self.assertEqual(code, 2)
+        self.assertIn("VERA_TOKEN", line)
+
+
+class JsonContract(unittest.TestCase):
+    def test_json_output_shape(self):
+        out = io.StringIO()
+        with mock.patch.object(sys, "argv", ["vera-lane", "cloud", "--json"]), \
+                mock.patch.object(vera_lane, "ExecApi", lambda _c: FakeApi("local")), \
+                mock.patch("sys.stdout", out):
+            code = vera_lane.main()
+        doc = json.loads(out.getvalue())
+        self.assertEqual(code, 0)
+        self.assertEqual(set(doc), {"ok", "exit", "lane", "config", "detail"})
+        self.assertEqual((doc["ok"], doc["exit"], doc["lane"]), (True, 0, "cloud"))
+        self.assertEqual(doc["config"]["main"], "claude-sonnet-5-5")
+
+
+def http_error(code: int, body: bytes) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError("http://x/api/config", code, "err", {}, io.BytesIO(body))
+
+
+class HttpErrors(unittest.TestCase):
+    def call(self, exc):
+        with mock.patch("urllib.request.urlopen", side_effect=exc):
+            return HttpApi("http://x", "t").post("/api/config", {}, 5)
+
+    def test_json_error_body_is_an_answer(self):
+        res = self.call(http_error(422, b'{"detail": "bad body"}'))
+        self.assertEqual((res["ok"], res["error"], res["detail"]), (False, "HTTP 422", "bad body"))
+
+    def test_auth_failure_raises(self):
+        with self.assertRaises(urllib.error.HTTPError):
+            self.call(http_error(401, b'{"detail": "Unauthorized"}'))
+
+    def test_non_json_error_raises(self):
+        with self.assertRaises(urllib.error.HTTPError):
+            self.call(http_error(502, b"<html>bad gateway</html>"))
 
 
 if __name__ == "__main__":
