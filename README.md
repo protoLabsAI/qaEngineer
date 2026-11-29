@@ -270,6 +270,26 @@ step, finder lanes above a floor of seconds. The floor is the merged-PR trap
 (pr-reviewer-plugin#84): a replay of a merged head can come back PASS/0 in seconds, which is
 exactly the wrong bug for a post-upgrade check to have.
 
+**Local / cloud lane toggle.** `scripts/vera_lane.py` (installed on ava as `vera-lane`,
+next to `vera_api.py`) flips the live instance between her two model lanes in about a second:
+
+```sh
+vera-lane          # status: local, cloud, or mixed (a half-edited config)
+vera-lane local    # protolabs/smart on the local replicas, the normal lane
+vera-lane cloud    # Claude Sonnet 5.5 on the subscription; gateway-only parts on DeepSeek
+```
+
+A lane is more than `model.name`. The structural engine and the base verifier talk only to
+the gateway, so the cloud lane also sets `pr_reviewer.model: protolabs/cloud`. Without it,
+clawpatch stays on local `protolabs/smart`, and the verifier borrows an OAuth model name the
+gateway can't serve and fails closed. The deep finder lanes (Sonnet) and
+`routing.fallback_models` are the same in both lanes. The flip is a deep-merge config POST
+(no restart; the dispatcher is reused). A panel already running finishes on its old lane.
+The script reads the lane back and probes the model before exiting 0. The seed is not
+touched, so a fresh instance boots on the local lane. On the cloud lane, watch the
+subscription's 7-day quota, and expect `check_oauth_health.py` to flag the static
+`CLAUDE_CODE_OAUTH_TOKEN` until she is signed in through `/api/config/oauth/start`.
+
 _Bundle CI validates the manifest on every push_ — and asserts the seed carries Vera's A2A
 card identity (non-template description + the `pr_review` skill), so a seed that regresses
 to the stock template fails before it bakes. Because the config volume is seed-once, that
