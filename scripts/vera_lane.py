@@ -5,6 +5,14 @@
     vera-lane local      # protolabs/smart on the local replicas (the normal lane)
     vera-lane cloud      # Claude Sonnet 5.5 on the subscription; gateway-only parts on DeepSeek
 
+    # From any tailnet host (e.g. the orchestrator), over HTTP instead of `docker exec`:
+    VERA_TOKEN=... vera-lane cloud --url http://100.101.189.45:7874
+
+OVER HTTP. The operator API answers on the tailnet ingress (:7874) behind the same bearer
+as A2A (`A2A_AUTH_TOKEN`), so a caller already delegating to Vera holds the credential.
+`--url` switches the transport; the token comes from `VERA_TOKEN` (or `A2A_AUTH_TOKEN`),
+never from argv, so it stays out of process lists and shell history.
+
 WHY A LANE IS MORE THAN `model.name`. Two parts of the panel never read the main model:
   * the structural engine (clawpatch) talks only to the gateway and defaults to
     `protolabs/smart` unless `pr_reviewer.model` names something else;
@@ -35,7 +43,10 @@ could not be reached.
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import sys
+import urllib.request
 
 from vera_api import operator_api_get, operator_api_post
 
@@ -49,6 +60,42 @@ LANES: dict[str, dict] = {
         "pr_reviewer": {"model": "protolabs/cloud"},
     },
 }
+
+
+class HttpApi:
+    """The operator API over the tailnet: same calls as ``vera_api``, no ``docker exec``."""
+
+    def __init__(self, url: str, token: str) -> None:
+        self.url, self.token = url.rstrip("/"), token
+
+    def _call(self, path: str, body: dict | None, timeout_s: int) -> dict:
+        req = urllib.request.Request(
+            self.url + path,
+            data=None if body is None else json.dumps(body).encode(),
+            method="GET" if body is None else "POST",
+            headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            return json.loads(resp.read())
+
+    def get(self, path: str) -> dict:
+        return self._call(path, None, 25)
+
+    def post(self, path: str, body: dict, timeout_s: int) -> dict:
+        return self._call(path, body, timeout_s)
+
+
+class ExecApi:
+    """The operator API from the Docker host, through ``docker exec`` (``vera_api``)."""
+
+    def __init__(self, container: str) -> None:
+        self.container = container
+
+    def get(self, path: str) -> dict:
+        return operator_api_get(self.container, path)
+
+    def post(self, path: str, body: dict, timeout_s: int) -> dict:
+        return operator_api_post(self.container, path, body, timeout_s=timeout_s)
 
 
 def lane_of(cfg: dict) -> str:
@@ -77,34 +124,58 @@ def describe(cfg: dict) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Flip Vera between her local and cloud model lanes.")
     ap.add_argument("lane", nargs="?", choices=["status", *LANES], default="status")
-    ap.add_argument("--container", default="vera")
+    ap.add_argument("--container", default="vera", help="docker exec target (the default transport)")
+    ap.add_argument("--url", help="operator API over HTTP, e.g. http://100.101.189.45:7874 (token: VERA_TOKEN)")
+    ap.add_argument("--json", action="store_true", help="one JSON object on stdout (for a tool wrapper)")
     args = ap.parse_args()
+    code, lane, cfg, line = run(args)
+    if args.json:
+        print(json.dumps({"ok": code == 0, "exit": code, "lane": lane, "config": summary(cfg), "detail": line}))
+    else:
+        print(line)
+    return code
+
+
+def summary(cfg: dict) -> dict:
+    model, prr = cfg.get("model") or {}, cfg.get("pr_reviewer") or {}
+    return {
+        "main": model.get("name"),
+        "provider": model.get("provider"),
+        "structural_verifier": prr.get("model") or "",
+        "deep_finder": prr.get("deep_finder_model"),
+        "fallback": (cfg.get("routing") or {}).get("fallback_models"),
+    }
+
+
+def run(args) -> tuple[int, str | None, dict, str]:
+    """(exit code, live lane or None when unreachable, live config, one-line report)."""
+    if args.url:
+        token = os.environ.get("VERA_TOKEN") or os.environ.get("A2A_AUTH_TOKEN") or ""
+        if not token:
+            return 2, None, {}, "UNREACHABLE: --url needs the operator bearer in VERA_TOKEN (or A2A_AUTH_TOKEN)"
+        api = HttpApi(args.url, token)
+    else:
+        api = ExecApi(args.container)
 
     try:
-        cfg = operator_api_get(args.container, "/api/config").get("config", {})
+        cfg = api.get("/api/config").get("config", {})
         if args.lane == "status":
-            print(f"{lane_of(cfg)}: {describe(cfg)}")
-            return 0
+            return 0, lane_of(cfg), cfg, f"{lane_of(cfg)}: {describe(cfg)}"
         if lane_of(cfg) != args.lane:
-            res = operator_api_post(args.container, "/api/config", {"config": LANES[args.lane]}, timeout_s=60)
+            res = api.post("/api/config", {"config": LANES[args.lane]}, timeout_s=60)
             if not res.get("ok"):
-                print(f"FAILED: config POST refused: {res}")
-                return 1
-            cfg = operator_api_get(args.container, "/api/config").get("config", {})
-        probe = operator_api_post(args.container, "/api/config/test-model", {}, timeout_s=90)
+                return 1, lane_of(cfg), cfg, f"FAILED: config POST refused: {res}"
+            cfg = api.get("/api/config").get("config", {})
+        probe = api.post("/api/config/test-model", {}, timeout_s=90)
     except Exception as exc:  # noqa: BLE001 — operational, exit 2
-        print(f"UNREACHABLE: {exc}")
-        return 2
+        return 2, None, {}, f"UNREACHABLE: {exc}"
 
     live = lane_of(cfg)
     if live != args.lane:
-        print(f"FAILED: asked for {args.lane}, live config reads {live}: {describe(cfg)}")
-        return 1
+        return 1, live, cfg, f"FAILED: asked for {args.lane}, live config reads {live}: {describe(cfg)}"
     if not probe.get("ok"):
-        print(f"FAILED: {args.lane} is set but the model probe failed: {probe.get('error')}")
-        return 1
-    print(f"{live}: {describe(cfg)} · probe ok")
-    return 0
+        return 1, live, cfg, f"FAILED: {args.lane} is set but the model probe failed: {probe.get('error')}"
+    return 0, live, cfg, f"{live}: {describe(cfg)} · probe ok"
 
 
 if __name__ == "__main__":
