@@ -279,6 +279,25 @@ vera-lane local    # protolabs/smart on the local replicas, the normal lane
 vera-lane cloud    # Claude Sonnet 5.5 on the subscription; gateway-only parts on DeepSeek
 ```
 
+**From the orchestrator (or any tailnet host).** The operator API answers on the tailnet
+ingress behind the same bearer as A2A, so an agent already delegating to Vera holds the
+credential. Two ways to wire it as a tool:
+
+- *Can run a command:* `VERA_TOKEN=<A2A token> vera_lane.py <status|local|cloud> --url http://100.101.189.45:7874 --json`
+  prints one object, `{"ok", "exit", "lane", "config", "detail"}`. Exit 0 means the lane is
+  live and the model answered, 1 means it is not (`detail` says why), 2 means unreachable or
+  bad token.
+- *HTTP only:* one `POST /api/config` with the lane's body, then `GET /api/config` to read
+  it back, then `POST /api/config/test-model {}` to probe. Send the whole body every time;
+  a partial one is the half-edit that breaks the verifier.
+
+  ```json
+  local: {"config": {"model": {"name": "protolabs/smart", "provider": "openai", "reasoning_effort": ""}, "pr_reviewer": {"model": ""}}}
+  cloud: {"config": {"model": {"name": "claude-sonnet-5-5", "provider": "anthropic-oauth", "reasoning_effort": ""}, "pr_reviewer": {"model": "protolabs/cloud"}}}
+  ```
+
+  `LANES` in `scripts/vera_lane.py` is the source of truth; change it there first.
+
 A lane is more than `model.name`. The structural engine and the base verifier talk only to
 the gateway, so the cloud lane also sets `pr_reviewer.model: protolabs/cloud`. Without it,
 clawpatch stays on local `protolabs/smart`, and the verifier borrows an OAuth model name the
