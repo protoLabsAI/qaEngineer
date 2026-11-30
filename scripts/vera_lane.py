@@ -46,6 +46,7 @@ import argparse
 import json
 import os
 import sys
+import urllib.error
 import urllib.request
 
 from vera_api import operator_api_get, operator_api_post
@@ -75,8 +76,24 @@ class HttpApi:
             method="GET" if body is None else "POST",
             headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"},
         )
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-            return json.loads(resp.read())
+        try:
+            with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+                return json.loads(resp.read())
+        except urllib.error.HTTPError as exc:
+            # Auth is the caller's problem (exit 2, like an unreachable host). Any other status
+            # on a POST that carries a JSON body is the API's ANSWER — a refused config write or
+            # a failed probe — so hand it back to be judged (exit 1), as `curl -s` does.
+            if body is None or exc.code in (401, 403):
+                # A GET has no "answer" to judge — a config read that errored must never pass
+                # for an empty config (status "mixed" at exit 0, a flip POSTed blind).
+                raise
+            try:
+                body = json.loads(exc.read() or b"null")
+            except ValueError:
+                raise exc from None
+            if not isinstance(body, dict):
+                raise
+            return {"ok": False, "error": f"HTTP {exc.code}", **body}
 
     def get(self, path: str) -> dict:
         return self._call(path, None, 25)
@@ -96,6 +113,17 @@ class ExecApi:
 
     def post(self, path: str, body: dict, timeout_s: int) -> dict:
         return operator_api_post(self.container, path, body, timeout_s=timeout_s)
+
+
+def read_config(api) -> dict:
+    """The live config, or raise. Both transports can hand back an error body instead of a
+    config (`curl -s` on a 500 returns `{"detail": ...}`); reading that as `{}` would report
+    "mixed" at exit 0 and let a flip POST against a config it never read."""
+    doc = api.get("/api/config")
+    cfg = doc.get("config") if isinstance(doc, dict) else None
+    if not isinstance(cfg, dict) or not cfg:
+        raise RuntimeError(f"GET /api/config returned no config: {str(doc)[:200]}")
+    return cfg
 
 
 def lane_of(cfg: dict) -> str:
@@ -147,25 +175,26 @@ def summary(cfg: dict) -> dict:
     }
 
 
-def run(args) -> tuple[int, str | None, dict, str]:
-    """(exit code, live lane or None when unreachable, live config, one-line report)."""
-    if args.url:
+def run(args, api=None) -> tuple[int, str | None, dict, str]:
+    """(exit code, live lane or None when unreachable, live config, one-line report).
+    ``api`` is injectable (tests); otherwise ``--url`` picks HTTP and its absence docker exec."""
+    if api is None and args.url:
         token = os.environ.get("VERA_TOKEN") or os.environ.get("A2A_AUTH_TOKEN") or ""
         if not token:
             return 2, None, {}, "UNREACHABLE: --url needs the operator bearer in VERA_TOKEN (or A2A_AUTH_TOKEN)"
         api = HttpApi(args.url, token)
-    else:
+    elif api is None:
         api = ExecApi(args.container)
 
     try:
-        cfg = api.get("/api/config").get("config", {})
+        cfg = read_config(api)
         if args.lane == "status":
             return 0, lane_of(cfg), cfg, f"{lane_of(cfg)}: {describe(cfg)}"
         if lane_of(cfg) != args.lane:
             res = api.post("/api/config", {"config": LANES[args.lane]}, timeout_s=60)
             if not res.get("ok"):
                 return 1, lane_of(cfg), cfg, f"FAILED: config POST refused: {res}"
-            cfg = api.get("/api/config").get("config", {})
+            cfg = read_config(api)
         probe = api.post("/api/config/test-model", {}, timeout_s=90)
     except Exception as exc:  # noqa: BLE001 — operational, exit 2
         return 2, None, {}, f"UNREACHABLE: {exc}"
