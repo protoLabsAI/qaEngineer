@@ -1,6 +1,8 @@
-"""Tests for `scripts/vera_lane.py`'s lane detection — the rule `status` and the post-flip
-read-back both trust. A wrong answer here either reports a half-edited config as a clean
-lane, or fails a flip that actually landed.
+"""Tests for `scripts/vera_lane.py`: lane detection (the rule `status` and the post-flip
+read-back both trust), `run()`'s exit codes, the `--json` tool contract, and how the HTTP
+transport maps error statuses. A wrong answer here either reports a half-edited config as a
+clean lane, fails a flip that actually landed, or tells the orchestrator "unreachable" when
+the API actually refused it.
 
     python3 -m unittest discover tests -v
 """
@@ -123,6 +125,15 @@ class Run(unittest.TestCase):
         api.get = mock.Mock(side_effect=OSError("connection refused"))
         self.assertEqual(run(args("status"), api)[:2], (2, None))
 
+    def test_config_read_that_returns_an_error_body_is_unreachable(self):
+        # The exec path's `curl -s` on a 500: an error body, not a config. Must not read as `{}`.
+        for doc in ({"detail": "Internal Server Error"}, {"config": {}}, ["not", "a", "dict"]):
+            api = FakeApi("local")
+            api.get = mock.Mock(return_value=doc)
+            code, lane, _, _ = run(args("cloud"), api)
+            self.assertEqual((code, lane), (2, None), doc)
+            self.assertEqual(api.posts, [], "a flip must never POST against a config it never read")
+
     def test_url_without_token_is_unreachable(self):
         with mock.patch.dict("os.environ", {}, clear=True):
             code, _, _, line = run(Namespace(lane="status", url="http://x", container="vera"))
@@ -156,6 +167,15 @@ class HttpErrors(unittest.TestCase):
     def test_json_error_body_is_an_answer(self):
         res = self.call(http_error(422, b'{"detail": "bad body"}'))
         self.assertEqual((res["ok"], res["error"], res["detail"]), (False, "HTTP 422", "bad body"))
+
+    def test_get_error_raises_even_with_a_json_body(self):
+        with mock.patch("urllib.request.urlopen", side_effect=http_error(500, b'{"detail": "boom"}')):
+            with self.assertRaises(urllib.error.HTTPError):
+                HttpApi("http://x", "t").get("/api/config")
+
+    def test_non_dict_json_error_body_raises(self):
+        with self.assertRaises(urllib.error.HTTPError):
+            self.call(http_error(422, b'["a", "list"]'))
 
     def test_auth_failure_raises(self):
         with self.assertRaises(urllib.error.HTTPError):
