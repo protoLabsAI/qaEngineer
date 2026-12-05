@@ -35,14 +35,15 @@ a2a:
         - "review https://github.com/protoLabsAI/protoAgent/pull/64"
         - "what's your verdict on PR #42 in protoLabsAI/qaEngineer?"
 
-# Error failover: when the primary (protolabs/smart, the local lane) errors, retry on
-# protolabs/cloud (DeepSeek direct, off-node — a separate backend, so it survives the
-# local replicas stalling; homelab-iac#276). ERROR failover only: a merely slow primary is
-# killed by the step timeout before this can act. Covers panel finders since core 0.148.0.
-# Live volume has carried this since 2026-09-28; keep the two in step. The `model:` block
+# Error failover: when the primary errors, retry on protolabs/smart (the local replicas).
+# It earns its keep on the cloud lane (Sonnet 429 / quota -> local); on the local lane it
+# is the same alias. Was protolabs/cloud (DeepSeek, off-node; homelab-iac#276) from
+# 2026-09-28 until that credit ran out on 2026-12-05. ERROR failover only: a merely slow
+# primary is killed by the step timeout before this can act. Covers panel finders since
+# core 0.148.0. Keep the live volume and this seed in step. The `model:` block
 # is deliberately NOT pinned here (see header).
 routing:
-  fallback_models: ["protolabs/cloud"]
+  fallback_models: ["protolabs/smart"]
 
 plugins:
   enabled: [workflows, github, pr-reviewer]
