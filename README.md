@@ -235,7 +235,8 @@ Secrets (all env, Infisical): `OPENAI_API_KEY`, `A2A_AUTH_TOKEN` (`VERA_API_KEY`
 > operator-tunable state has env fallbacks: the compose env is re-applied on every roll,
 > which keeps the config volume disposable.
 >
-> **Model failover:** `routing.fallback_models: ["protolabs/cloud"]` (2026-09-28) — set live via
+> **Model failover:** `routing.fallback_models: ["protolabs/smart"]` (2026-12-05; was `protolabs/cloud`
+> from 2026-09-28 until its DeepSeek credit ran out) — set live via
 > the same `POST /api/config` and carried in the seed. Error failover only; a slow primary is not covered.
 >
 > **Panel budgets set on the live volume via `POST /api/config`** (body
@@ -276,7 +277,7 @@ next to `vera_api.py`) flips the live instance between her two model lanes in ab
 ```sh
 vera-lane          # status: local, cloud, or mixed (a half-edited config)
 vera-lane local    # protolabs/smart on the local replicas, the normal lane
-vera-lane cloud    # Claude Sonnet 5.5 on the subscription; gateway-only parts on DeepSeek
+vera-lane cloud    # Claude Sonnet 5.5 on the subscription; gateway-only parts on protolabs/smart
 ```
 
 **From the orchestrator (or any tailnet host).** The operator API answers on the tailnet
@@ -293,14 +294,14 @@ credential. Two ways to wire it as a tool:
 
   ```json
   local: {"config": {"model": {"name": "protolabs/smart", "provider": "openai", "reasoning_effort": ""}, "pr_reviewer": {"model": ""}}}
-  cloud: {"config": {"model": {"name": "claude-sonnet-5-5", "provider": "anthropic-oauth", "reasoning_effort": ""}, "pr_reviewer": {"model": "protolabs/cloud"}}}
+  cloud: {"config": {"model": {"name": "claude-sonnet-5-5", "provider": "anthropic-oauth", "reasoning_effort": ""}, "pr_reviewer": {"model": "protolabs/smart"}}}
   ```
 
   `LANES` in `scripts/vera_lane.py` is the source of truth; change it there first.
 
 A lane is more than `model.name`. The structural engine and the base verifier talk only to
-the gateway, so the cloud lane also sets `pr_reviewer.model: protolabs/cloud`. Without it,
-clawpatch stays on local `protolabs/smart`, and the verifier borrows an OAuth model name the
+the gateway, so the cloud lane also sets `pr_reviewer.model: protolabs/smart` (it was
+`protolabs/cloud` until that credit ran out on 2026-12-05). Without it, the verifier borrows an OAuth model name the
 gateway can't serve and fails closed. The deep finder lanes (Sonnet) and
 `routing.fallback_models` are the same in both lanes. The flip is a deep-merge config POST
 (no restart; the dispatcher is reused). A panel already running finishes on its old lane.
