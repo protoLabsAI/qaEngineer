@@ -64,15 +64,31 @@ alert() {  # alert <title> <body>
     fi
     if [ -z "$hook" ]; then
         echo "vera-watchdog: no DISCORD_WEBHOOK_ALERTS (env or $ALERT_ENV) — NOT alerted" >&2
-        return
+        return 1
     fi
     local body
     body="$(printf '**%s** on %s\n```\n%s\n```' "$1" "$(hostname)" "$2")"
     python3 -c 'import json,sys;print(json.dumps({"content":sys.argv[1][:1900]}))' "$body" \
       | curl -sf -X POST -H 'Content-Type: application/json' -d @- "$hook" >/dev/null \
-      && echo "vera-watchdog: alerted Discord" >&2 \
-      || echo "vera-watchdog: Discord post FAILED" >&2
+      && { echo "vera-watchdog: alerted Discord" >&2; return 0; } \
+      || { echo "vera-watchdog: Discord post FAILED" >&2; return 1; }
 }
+
+# Tell the cron wrapper that the check RAN. Every cron line is
+#     infisical run -- vera-watchdog.sh MODE || vera-watchdog.sh MODE
+# so a lapsed Infisical session still runs the check. But a real verdict also
+# exits 1, so every failing run ran — and paged — TWICE. The wrapper now passes
+# VERA_WATCHDOG_STAMP=<tmpfile> and only falls back when it is still empty.
+[ -n "${VERA_WATCHDOG_STAMP:-}" ] && echo ran > "$VERA_WATCHDOG_STAMP" 2>/dev/null || true
+
+# LOUD means every CHANGE reaches a human, not that a known standing failure
+# re-pages on every run. The oauth check failed on all 63 runs from 2026-11-30
+# to 12-15 over one unchanged fact (a static env token) and posted 126 times —
+# at which point the channel is noise and the next real alert is lost in it.
+# So: alert on the transition into a failing state (or to a different failing
+# state), again every VERA_REALERT_HOURS while it stands, and once on recovery.
+STATE_DIR="${VERA_WATCHDOG_STATE_DIR:-$HOME/.cache/vera-watchdog}"
+REALERT_HOURS="${VERA_REALERT_HOURS:-24}"
 
 case "$MODE" in
   health)
@@ -117,9 +133,30 @@ case "$MODE" in
 esac
 
 echo "$out"
-case "$rc" in
-  0) ;;
-  1) alert "vera $MODE check FAILED" "$out" ;;
-  *) alert "vera $MODE check UNREACHABLE (exit $rc)" "$out" ;;
-esac
+
+mkdir -p "$STATE_DIR"
+state="$STATE_DIR/$MODE.state"
+prev_rc=0; last_alert=0
+# shellcheck disable=SC1090
+[ -r "$state" ] && . "$state"
+now="$(date +%s)"
+
+if [ "$rc" -eq 0 ]; then
+    # `fallback` is an event counter ("any fallback traffic since the last run?"),
+    # not a standing condition — a quiet interval after one is not a recovery.
+    if [ "$prev_rc" -ne 0 ] && [ "$MODE" != fallback ]; then
+        alert "vera $MODE check RECOVERED" "$out" || true
+    fi
+    last_alert=0
+elif [ "$prev_rc" -ne "$rc" ] || [ $((now - last_alert)) -ge $((REALERT_HOURS * 3600)) ]; then
+    case "$rc" in
+      1) title="vera $MODE check FAILED" ;;
+      *) title="vera $MODE check UNREACHABLE (exit $rc)" ;;
+    esac
+    # Only a DELIVERED alert starts the quiet period; a failed post retries next run.
+    if alert "$title" "$out"; then last_alert="$now"; else rc_saved="$prev_rc"; fi
+else
+    echo "vera-watchdog: still failing (exit $rc) — already alerted, next re-alert after ${REALERT_HOURS}h" >&2
+fi
+printf 'prev_rc=%s\nlast_alert=%s\n' "${rc_saved:-$rc}" "$last_alert" > "$state"
 exit "$rc"

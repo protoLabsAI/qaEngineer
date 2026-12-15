@@ -323,6 +323,10 @@ the piece that makes a failure LOUD (a Discord `#alerts` post, with exit 1 = ver
 exit 2 = unreachable kept as distinct alarms). Every one of them exists because Vera fails
 *quietly* — a starved panel, a drifted card, a swapped model underneath a verdict.
 
+It alerts on the **transition** into a failing state, re-alerts every 24 h while that state
+stands (`VERA_REALERT_HOURS`), and posts once on recovery — a standing failure that pages on
+every run turns the channel into noise. State lives in `~/.cache/vera-watchdog/`.
+
 | Mode | Check | Asks |
 |---|---|---|
 | `health` | `check_review_health.py` | is the gate still producing verdicts? (growth in unreviewed/exhausted, completion rate, a 6 h window, deep lanes that fell back to the local model, and the 24 h share of rounds whose structural lane was unavailable or partial, alarm above 15%) |
