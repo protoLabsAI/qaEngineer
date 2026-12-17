@@ -325,7 +325,8 @@ exit 2 = unreachable kept as distinct alarms). Every one of them exists because 
 
 It alerts on the **transition** into a failing state, re-alerts every 24 h while that state
 stands (`VERA_REALERT_HOURS`), and posts once on recovery — a standing failure that pages on
-every run turns the channel into noise. State lives in `~/.cache/vera-watchdog/`.
+every run turns the channel into noise. State lives in `~/.cache/vera-watchdog/`. A
+`fallback` exit 1 is exempt: each one reports new traffic, and the check has its own cooldown.
 
 | Mode | Check | Asks |
 |---|---|---|

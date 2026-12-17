@@ -87,6 +87,7 @@ alert() {  # alert <title> <body>
 # at which point the channel is noise and the next real alert is lost in it.
 # So: alert on the transition into a failing state (or to a different failing
 # state), again every VERA_REALERT_HOURS while it stands, and once on recovery.
+# (`fallback` is exempt — see below.)
 STATE_DIR="${VERA_WATCHDOG_STATE_DIR:-$HOME/.cache/vera-watchdog}"
 REALERT_HOURS="${VERA_REALERT_HOURS:-24}"
 
@@ -142,13 +143,19 @@ prev_rc=0; last_alert=0
 now="$(date +%s)"
 
 if [ "$rc" -eq 0 ]; then
-    # `fallback` is an event counter ("any fallback traffic since the last run?"),
-    # not a standing condition — a quiet interval after one is not a recovery.
-    if [ "$prev_rc" -ne 0 ] && [ "$MODE" != fallback ]; then
-        alert "vera $MODE check RECOVERED" "$out" || true
+    # `fallback` exit 1 is an event count ("any fallback traffic since the last run?"),
+    # not a standing condition — a quiet interval after one is not a recovery. Its other
+    # exits (check unreachable) are standing, and do recover.
+    if [ "$prev_rc" -ne 0 ] && ! { [ "$MODE" = fallback ] && [ "$prev_rc" -eq 1 ]; }; then
+        # An undelivered recovery keeps the failing state, so it is retried next run.
+        alert "vera $MODE check RECOVERED" "$out" || rc_saved="$prev_rc"
     fi
-    last_alert=0
-elif [ "$prev_rc" -ne "$rc" ] || [ $((now - last_alert)) -ge $((REALERT_HOURS * 3600)) ]; then
+    [ -n "${rc_saved:-}" ] || last_alert=0
+elif { [ "$MODE" = fallback ] && [ "$rc" -eq 1 ]; } || [ "$prev_rc" -ne "$rc" ] \
+     || [ $((now - last_alert)) -ge $((REALERT_HOURS * 3600)) ]; then
+    # `fallback` exit 1 is never deduplicated: each one reports NEW fallback traffic, and
+    # check_model_fallback.py rate-limits that path with its own cooldown. That cooldown
+    # does not cover exit 2, so an unreachable check is deduplicated like any other.
     case "$rc" in
       1) title="vera $MODE check FAILED" ;;
       *) title="vera $MODE check UNREACHABLE (exit $rc)" ;;
