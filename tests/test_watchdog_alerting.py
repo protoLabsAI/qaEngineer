@@ -120,7 +120,14 @@ class WatchdogAlerting(unittest.TestCase):
         self.assertEqual(len(posts), 1)
         self.assertIn("RECOVERED", posts[0])
 
-    def test_fallback_is_never_deduplicated_and_never_recovers(self):
+    def test_unreachable_fallback_check_is_deduplicated_and_recovers(self):
+        self.assertEqual(len(self.dog(2, "fallback")), 1)
+        self.assertEqual(self.dog(2, "fallback"), [])
+        posts = self.dog(0, "fallback")
+        self.assertEqual(len(posts), 1)
+        self.assertIn("RECOVERED", posts[0])
+
+    def test_fallback_traffic_is_never_deduplicated_and_never_recovers(self):
         self.assertEqual(len(self.dog(1, "fallback")), 1)
         self.assertEqual(len(self.dog(1, "fallback")), 1)
         self.assertEqual(self.dog(0, "fallback"), [])
