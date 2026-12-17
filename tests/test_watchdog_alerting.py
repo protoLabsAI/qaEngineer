@@ -8,10 +8,10 @@ from __future__ import annotations
 import http.server
 import os
 import subprocess
+import tempfile
 import threading
+import unittest
 from pathlib import Path
-
-import pytest
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "vera-watchdog.sh"
 STUBS = {
@@ -32,8 +32,7 @@ class _Hook(http.server.BaseHTTPRequestHandler):
         pass
 
 
-@pytest.fixture
-def dog(tmp_path):
+def make_dog(tmp_path: Path):
     server = http.server.HTTPServer(("127.0.0.1", 0), _Hook)
     server.posts = []
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -73,63 +72,69 @@ def dog(tmp_path):
         assert proc.returncode == rc  # the check's exit code always passes through
         return server.posts[before:]
 
-    yield run
-    server.shutdown()
+    return run, server
 
 
-def test_standing_failure_alerts_once(dog):
-    assert len(dog(1)) == 1
-    assert dog(1) == []
-    assert dog(1) == []
+class WatchdogAlerting(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp_path = Path(tmp.name)
+        self.dog, server = make_dog(self.tmp_path)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+
+    def test_standing_failure_alerts_once(self):
+        self.assertEqual(len(self.dog(1)), 1)
+        self.assertEqual(self.dog(1), [])
+        self.assertEqual(self.dog(1), [])
+
+    def test_changed_exit_code_alerts_again(self):
+        self.dog(1)
+        posts = self.dog(2)
+        self.assertEqual(len(posts), 1)
+        self.assertIn("UNREACHABLE", posts[0])
+
+    def test_recovery_posts_once(self):
+        self.dog(1)
+        posts = self.dog(0)
+        self.assertEqual(len(posts), 1)
+        self.assertIn("RECOVERED", posts[0])
+        self.assertEqual(self.dog(0), [])
+
+    def test_never_failed_never_posts(self):
+        self.assertEqual(self.dog(0), [])
+
+    def test_realert_after_window(self):
+        self.dog(1)
+        self.assertEqual(len(self.dog(1, realert_hours="0")), 1)
+
+    def test_failed_post_is_retried(self):
+        self.assertEqual(self.dog(1, hook_up=False), [])
+        self.assertEqual(len(self.dog(1)), 1)
+
+    def test_failed_recovery_post_is_retried(self):
+        self.dog(1)
+        self.assertEqual(self.dog(0, hook_up=False), [])
+        posts = self.dog(0)
+        self.assertEqual(len(posts), 1)
+        self.assertIn("RECOVERED", posts[0])
+
+    def test_fallback_is_never_deduplicated_and_never_recovers(self):
+        self.assertEqual(len(self.dog(1, "fallback")), 1)
+        self.assertEqual(len(self.dog(1, "fallback")), 1)
+        self.assertEqual(self.dog(0, "fallback"), [])
+
+    def test_modes_keep_separate_state(self):
+        self.dog(1, "oauth")
+        self.assertEqual(len(self.dog(1, "health")), 1)
+
+    def test_stamp_marks_that_the_check_ran(self):
+        stamp = self.tmp_path / "stamp"
+        stamp.touch()
+        self.dog(1, stamp=stamp)
+        self.assertEqual(stamp.read_text().strip(), "ran")
 
 
-def test_changed_exit_code_alerts_again(dog):
-    dog(1)
-    posts = dog(2)
-    assert len(posts) == 1 and "UNREACHABLE" in posts[0]
-
-
-def test_recovery_posts_once(dog):
-    dog(1)
-    posts = dog(0)
-    assert len(posts) == 1 and "RECOVERED" in posts[0]
-    assert dog(0) == []
-
-
-def test_never_failed_never_posts(dog):
-    assert dog(0) == []
-
-
-def test_realert_after_window(dog):
-    dog(1)
-    assert len(dog(1, realert_hours="0")) == 1
-
-
-def test_failed_post_is_retried(dog):
-    assert dog(1, hook_up=False) == []
-    assert len(dog(1)) == 1
-
-
-def test_failed_recovery_post_is_retried(dog):
-    dog(1)
-    assert dog(0, hook_up=False) == []
-    posts = dog(0)
-    assert len(posts) == 1 and "RECOVERED" in posts[0]
-
-
-def test_fallback_is_never_deduplicated_and_never_recovers(dog):
-    assert len(dog(1, "fallback")) == 1
-    assert len(dog(1, "fallback")) == 1
-    assert dog(0, "fallback") == []
-
-
-def test_modes_keep_separate_state(dog):
-    dog(1, "oauth")
-    assert len(dog(1, "health")) == 1
-
-
-def test_stamp_marks_that_the_check_ran(dog, tmp_path):
-    stamp = tmp_path / "stamp"
-    stamp.touch()
-    dog(1, stamp=stamp)
-    assert stamp.read_text().strip() == "ran"
+if __name__ == "__main__":
+    unittest.main()
