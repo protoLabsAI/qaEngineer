@@ -30,7 +30,7 @@ def live(lane: str) -> dict:
     cfg = copy.deepcopy(LANES[lane])
     cfg["model"].update(temperature=0.2, api_base="http://gateway:4000/v1")
     cfg["pr_reviewer"]["deep_finder_model"] = "anthropic-oauth:claude-sonnet-5-5"
-    cfg["routing"] = {"fallback_models": ["protolabs/cloud"]}
+    cfg["routing"] = {"fallback_models": ["protolabs/smart"]}
     return cfg
 
 

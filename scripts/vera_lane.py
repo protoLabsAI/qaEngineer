@@ -3,7 +3,7 @@
 
     vera-lane            # status: which lane is live (or "mixed" — a half-edit)
     vera-lane local      # protolabs/smart on the local replicas (the normal lane)
-    vera-lane cloud      # Claude Sonnet 5.5 on the subscription; gateway-only parts on DeepSeek
+    vera-lane cloud      # Claude Sonnet 5.5 on the subscription; gateway-only parts on protolabs/smart
 
     # From any tailnet host (e.g. the orchestrator), over HTTP instead of `docker exec`:
     VERA_TOKEN=... vera-lane cloud --url http://100.101.189.45:7874
@@ -19,14 +19,14 @@ WHY A LANE IS MORE THAN `model.name`. Two parts of the panel never read the main
   * the base verifier is gateway-only too and, with `pr_reviewer.model` empty, borrows the
     host's `model.name` — which, on the cloud lane, is a native-OAuth name the gateway does
     not serve, so the verifier would fail closed.
-So the cloud lane sets `pr_reviewer.model: protolabs/cloud` (DeepSeek, off-node) and the
-local lane clears it. `model.provider` changes with `model.name` (protoAgent#2623: one
+So the cloud lane sets `pr_reviewer.model: protolabs/smart` (the local replicas; was
+`protolabs/cloud` until its DeepSeek credit ran out, 2026-12-05) and the local lane clears it. `model.provider` changes with `model.name` (protoAgent#2623: one
 decision), and `reasoning_effort` is cleared on every flip because it is lane-specific (a
 leftover `high` 400s on the local backend).
 
 Left alone on purpose: `pr_reviewer.deep_finder_model` (the correctness / removed-behavior
 lanes are on Sonnet in BOTH modes, with their own fall-back to the main model) and
-`routing.fallback_models` (`protolabs/cloud` in both).
+`routing.fallback_models` (`protolabs/smart` in both).
 
 The flip is a deep-merge `POST /api/config`: it reloads the agent in place (no restart) and
 the pr-reviewer dispatcher is reused across the reload (plugin#198). A panel already running
@@ -58,7 +58,7 @@ LANES: dict[str, dict] = {
     },
     "cloud": {
         "model": {"name": "claude-sonnet-5-5", "provider": "anthropic-oauth", "reasoning_effort": ""},
-        "pr_reviewer": {"model": "protolabs/cloud"},
+        "pr_reviewer": {"model": "protolabs/smart"},
     },
 }
 
