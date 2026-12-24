@@ -6,7 +6,7 @@
     vera-lane cloud      # Claude Sonnet 5.5 on the subscription; gateway-only parts on DeepSeek
 
     # From any tailnet host (e.g. the orchestrator), over HTTP instead of `docker exec`:
-    VERA_TOKEN=... vera-lane cloud --url http://100.101.189.45:7874
+    VERA_TOKEN=... vera-lane cloud --url http://your-host:7870
 
 OVER HTTP. The operator API answers on the tailnet ingress (:7874) behind the same bearer
 as A2A (`A2A_AUTH_TOKEN`), so a caller already delegating to Vera holds the credential.
@@ -153,7 +153,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Flip Vera between her local and cloud model lanes.")
     ap.add_argument("lane", nargs="?", choices=["status", *LANES], default="status")
     ap.add_argument("--container", default="vera", help="docker exec target (the default transport)")
-    ap.add_argument("--url", help="operator API over HTTP, e.g. http://100.101.189.45:7874 (token: VERA_TOKEN)")
+    ap.add_argument("--url", help="operator API over HTTP, e.g. http://your-host:7870 (token: VERA_TOKEN)")
     ap.add_argument("--json", action="store_true", help="one JSON object on stdout (for a tool wrapper)")
     args = ap.parse_args()
     code, lane, cfg, line = run(args)

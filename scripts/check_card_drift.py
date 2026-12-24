@@ -11,7 +11,7 @@ Run it from the ava fleet cron (the card is tailnet-only, so a cloud CI runner
 can't reach it — the STATIC half of this check lives in CI/ci.yml instead):
 
     python3 scripts/check_card_drift.py \
-        --card-url http://100.101.189.45:7874/.well-known/agent-card.json \
+        --card-url http://your-host:7870/.well-known/agent-card.json \
         --seed deploy/vera.langgraph-config.yaml
 
 Exit 0 = in sync; exit 1 = drift (prints what diverged); exit 2 = couldn't reach
