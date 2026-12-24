@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import urllib.request
 from pathlib import Path
@@ -28,7 +29,6 @@ from pathlib import Path
 import yaml
 
 TEMPLATE_MARKERS = ("protoagent template", "replace this description", "replace with your agent")
-DEFAULT_CARD_URL = "http://100.101.189.45:7874/.well-known/agent-card.json"
 DEFAULT_SEED = "deploy/vera.langgraph-config.yaml"
 
 
@@ -39,10 +39,16 @@ def _looks_template(text: str) -> bool:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--card-url", default=DEFAULT_CARD_URL)
+    ap.add_argument(
+        "--card-url",
+        default=os.environ.get("VERA_CARD_URL"),
+        help="the live agent card, e.g. http://your-host:7870/.well-known/agent-card.json (or VERA_CARD_URL)",
+    )
     ap.add_argument("--seed", default=DEFAULT_SEED)
     ap.add_argument("--timeout", type=float, default=8.0)
     args = ap.parse_args()
+    if not args.card_url:
+        ap.error("pass --card-url or set VERA_CARD_URL")
 
     # Expected identity from the seed (source of truth)
     try:

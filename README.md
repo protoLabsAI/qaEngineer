@@ -227,7 +227,7 @@ token. A lane is more than `model.name`: the structural engine and the base veri
 gateway, so the cloud lane also sets `pr_reviewer.model`. A panel already running finishes on
 its old lane. The seed is not changed.
 
-`check_card_drift.py` compares the live agent card with the seed. Always pass your own address:
+`check_card_drift.py` compares the live agent card with the seed. Pass its address, or set `VERA_CARD_URL`:
 `python3 scripts/check_card_drift.py --card-url http://your-host:7870/.well-known/agent-card.json`.
 
 ### The watchdogs
@@ -246,7 +246,7 @@ It alerts when a check starts failing, repeats every 24 h (`VERA_REALERT_HOURS`)
 on recovery. `fallback` is the exception: each new failure is reported. The wrapper runs installed
 copies in `~/.local/bin`, so a branch switch cannot disarm it. Install the scripts and
 `vera_api.py` with the commands in the wrapper's header, and again after any change. The drift
-mode calls the script without an address, so add `--card-url` to its cron line.
+mode needs the address: set `VERA_CARD_URL` on its cron line.
 
 `python3 -m unittest discover tests` covers the attribution and verdict rules. CI runs it.
 
