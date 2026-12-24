@@ -8,7 +8,7 @@
     # From any tailnet host (e.g. the orchestrator), over HTTP instead of `docker exec`:
     VERA_TOKEN=... vera-lane cloud --url http://your-host:7870
 
-OVER HTTP. The operator API answers on the tailnet ingress (:7874) behind the same bearer
+OVER HTTP. The operator API answers on a private network behind the same bearer
 as A2A (`A2A_AUTH_TOKEN`), so a caller already delegating to Vera holds the credential.
 `--url` switches the transport; the token comes from `VERA_TOKEN` (or `A2A_AUTH_TOKEN`),
 never from argv, so it stays out of process lists and shell history.
