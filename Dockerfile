@@ -1,15 +1,12 @@
 # vera — stock protoAgent + the QA Engineer bundle, HEADLESS (ADR 0078 Phase D).
 #
 # Not a fork: the stock protoAgent image with the bundle's members baked in and
-# Vera's seed config + persona. Runs `--ui`-less (PROTOAGENT_UI=none in the
-# compose): no console — the tailnet port serves only the token-gated operator
-# API (eval, manual dispatch) and A2A; GitHub webhooks arrive via cloudflared at
-# hooks.proto-labs.ai path-routed to /plugins/pr-reviewer/webhook (HMAC-authed).
-# Base tracks :latest, but Vera does NOT auto-update: her compose opts out of
-# Watchtower and she is not a protoagent-base-published subscriber, so she only
-# moves to a new core when someone rolls her on purpose
-# (homelab-iac: scripts/fleet-roll.sh vera). `verified_against` in the manifest
-# records the core she was last checked against — bump it when you re-verify.
+# the seed config + persona. Runs headless (PROTOAGENT_UI=none): no console.
+# Expose the token-gated operator API and A2A on a private network only; GitHub
+# webhooks need to reach /plugins/pr-reviewer/webhook (HMAC-authed).
+# Base tracks :latest; roll the container on purpose rather than auto-updating.
+# `verified_against` in the manifest records the core it was last checked
+# against — bump it when you re-verify.
 FROM ghcr.io/protolabsai/protoagent:latest
 
 USER root
