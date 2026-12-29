@@ -3,7 +3,7 @@
 
     vera-lane            # status: which lane is live (or "mixed" — a half-edit)
     vera-lane local      # protolabs/smart on the local replicas (the normal lane)
-    vera-lane cloud      # Claude Sonnet 5.5 on the subscription; gateway-only parts on DeepSeek
+    vera-lane cloud      # Claude Sonnet 5.5 on the subscription, the whole panel included
 
     # From any tailnet host (e.g. the orchestrator), over HTTP instead of `docker exec`:
     VERA_TOKEN=... vera-lane cloud --url http://your-host:7870
@@ -13,16 +13,19 @@ as A2A (`A2A_AUTH_TOKEN`), so a caller already delegating to Vera holds the cred
 `--url` switches the transport; the token comes from `VERA_TOKEN` (or `A2A_AUTH_TOKEN`),
 never from argv, so it stays out of process lists and shell history.
 
-WHY A LANE IS MORE THAN `model.name`. Two parts of the panel never read the main model:
-  * the structural engine (clawpatch) talks only to the gateway and defaults to
-    `protolabs/smart` unless `pr_reviewer.model` names something else;
-  * the base verifier is gateway-only too and, with `pr_reviewer.model` empty, borrows the
-    host's `model.name` — which, on the cloud lane, is a native-OAuth name the gateway does
-    not serve, so the verifier would fail closed.
-So the cloud lane sets `pr_reviewer.model: protolabs/cloud` (DeepSeek, off-node) and the
-local lane clears it. `model.provider` changes with `model.name` (protoAgent#2623: one
-decision), and `reasoning_effort` is cleared on every flip because it is lane-specific (a
-leftover `high` 400s on the local backend).
+WHY A LANE IS MORE THAN `model.name`. Two parts of the panel never read the main model: the
+structural engine (clawpatch) and the base verifier call an OpenAI-compatible endpoint named by
+`pr_reviewer.gateway_base_url`, with the key in `pr_reviewer.gateway_api_key_env` and the model
+in `pr_reviewer.model`. Those three are ONE decision, so every flip sets all of them:
+  * local clears them: the host's own gateway and key, and clawpatch's `protolabs/smart` default;
+  * cloud points them at Vera's own Claude passthrough, which serves Claude model ids only and
+    exists only while the main model is on `anthropic-oauth`.
+Setting the model without the endpoint is what broke every structural pass on 2026-12-29: the
+passthrough answered 400 to `protolabs/cloud`, and after a flip to local it was not there at all.
+
+`model.provider` changes with `model.name` (protoAgent#2623: one decision), and
+`reasoning_effort` is cleared on every flip because it is lane-specific (a leftover `high` 400s
+on the local backend).
 
 Left alone on purpose: `pr_reviewer.deep_finder_model` (the correctness / removed-behavior
 lanes are on Sonnet in BOTH modes, with their own fall-back to the main model) and
@@ -54,11 +57,15 @@ from vera_api import operator_api_get, operator_api_post
 LANES: dict[str, dict] = {
     "local": {
         "model": {"name": "protolabs/smart", "provider": "openai", "reasoning_effort": ""},
-        "pr_reviewer": {"model": ""},
+        "pr_reviewer": {"model": "", "gateway_base_url": "", "gateway_api_key_env": ""},
     },
     "cloud": {
         "model": {"name": "claude-sonnet-5-5", "provider": "anthropic-oauth", "reasoning_effort": ""},
-        "pr_reviewer": {"model": "protolabs/cloud"},
+        "pr_reviewer": {
+            "model": "claude-sonnet-5-5",
+            "gateway_base_url": "http://127.0.0.1:7870/api/models/anthropic-oauth/v1",
+            "gateway_api_key_env": "A2A_AUTH_TOKEN",
+        },
     },
 }
 

@@ -50,6 +50,17 @@ class LaneOf(unittest.TestCase):
         cfg["pr_reviewer"]["model"] = ""
         self.assertEqual(lane_of(cfg), "mixed")
 
+    def test_panel_model_and_endpoint_always_move_together(self):
+        # 2026-12-29: a flip that left the Claude endpoint behind failed every structural pass.
+        local, cloud = LANES["local"]["pr_reviewer"], LANES["cloud"]["pr_reviewer"]
+        self.assertEqual(local.keys(), cloud.keys())
+        self.assertFalse(any(local.values()))
+        self.assertTrue(cloud["model"].startswith("claude-"))
+        self.assertIn("anthropic-oauth", cloud["gateway_base_url"])
+        cfg = live("local")
+        cfg["pr_reviewer"]["gateway_base_url"] = cloud["gateway_base_url"]
+        self.assertEqual(lane_of(cfg), "mixed")
+
     def test_leftover_reasoning_effort_is_mixed(self):
         cfg = live("local")
         cfg["model"]["reasoning_effort"] = "high"
